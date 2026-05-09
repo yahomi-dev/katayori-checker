@@ -1,0 +1,12 @@
+pre-commit:
+  parallel: true
+  commands:
+    biome:
+      glob: '*.{js,ts,jsx,tsx,json,css}'
+      run: pnpm biome check --no-errors-on-unmatched --staged
+    typecheck:
+      glob: '*.{ts,tsx,json}'
+      run: pnpm typecheck
+    test:
+      glob: '*.{ts,tsx}'
+      run: pnpm test
