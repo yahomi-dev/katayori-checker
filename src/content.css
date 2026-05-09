@@ -1,0 +1,120 @@
+.ag-root,
+.ag-root * {
+  box-sizing: border-box;
+}
+
+.ag-root {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 2147483647;
+}
+
+.ag-highlight {
+  position: absolute;
+  border: 2px solid #00bcd4;
+  background: rgba(0, 188, 212, 0.12);
+  pointer-events: none;
+  transition: opacity 80ms linear;
+}
+
+.ag-banner {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  background: rgba(20, 20, 20, 0.85);
+  color: #fff;
+  font: 12px/1.4 system-ui, -apple-system, sans-serif;
+  border-radius: 6px;
+  pointer-events: none;
+  z-index: 2147483647;
+}
+
+.ag-guide {
+  position: absolute;
+  pointer-events: auto;
+}
+
+.ag-guide-v {
+  top: 0;
+  bottom: 0;
+  width: 9px;
+  margin-left: -4px;
+  cursor: ew-resize;
+  background: linear-gradient(
+    to right,
+    transparent 4px,
+    #ff00aa 4px,
+    #ff00aa 5px,
+    transparent 5px
+  );
+}
+
+.ag-guide-h {
+  left: 0;
+  right: 0;
+  height: 9px;
+  margin-top: -4px;
+  cursor: ns-resize;
+  background: linear-gradient(
+    to bottom,
+    transparent 4px,
+    #ff00aa 4px,
+    #ff00aa 5px,
+    transparent 5px
+  );
+}
+
+.ag-guide-center.ag-guide-v {
+  background: linear-gradient(
+    to right,
+    transparent 4px,
+    #00e5ff 4px,
+    #00e5ff 5px,
+    transparent 5px
+  );
+}
+
+.ag-guide-center.ag-guide-h {
+  background: linear-gradient(
+    to bottom,
+    transparent 4px,
+    #00e5ff 4px,
+    #00e5ff 5px,
+    transparent 5px
+  );
+}
+
+.ag-guide-mirror.ag-guide-v {
+  background: linear-gradient(
+    to right,
+    transparent 4px,
+    #ffaa00 4px,
+    #ffaa00 5px,
+    transparent 5px
+  );
+}
+
+.ag-guide-mirror.ag-guide-h {
+  background: linear-gradient(
+    to bottom,
+    transparent 4px,
+    #ffaa00 4px,
+    #ffaa00 5px,
+    transparent 5px
+  );
+}
+
+.ag-center-dot {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border: 2px solid #00e5ff;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
