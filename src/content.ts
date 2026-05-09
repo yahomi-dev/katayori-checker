@@ -1,7 +1,14 @@
-export {}
+import {
+  type Axis,
+  byAxis,
+  coordOnAxis,
+  documentSize,
+  elementCenter,
+  mirrorPosition,
+  orthogonal,
+} from './geometry'
 
 type Mode = 'idle' | 'picking' | 'active'
-type Axis = 'h' | 'v'
 
 type Guide = {
   el: HTMLElement
@@ -43,22 +50,6 @@ const state: State = {
   guides: [],
 }
 
-const orthogonal = (axis: Axis): Axis => {
-  if (axis === 'v') {
-    return 'h'
-  }
-
-  return 'v'
-}
-
-const byAxis = <T>(axis: Axis, ifVertical: T, ifHorizontal: T): T => {
-  if (axis === 'v') {
-    return ifVertical
-  }
-
-  return ifHorizontal
-}
-
 const isToggleMessage = (message: unknown): message is ToggleMessage => {
   if (typeof message !== 'object' || message === null) {
     return false
@@ -76,16 +67,9 @@ const isInsideOverlay = (node: Node): boolean => {
 }
 
 const sizeRootToDocument = (root: HTMLElement): void => {
-  const w = Math.max(
-    document.documentElement.scrollWidth,
-    document.documentElement.clientWidth,
-  )
-  const h = Math.max(
-    document.documentElement.scrollHeight,
-    document.documentElement.clientHeight,
-  )
-  root.style.width = `${w}px`
-  root.style.height = `${h}px`
+  const { width, height } = documentSize(document.documentElement)
+  root.style.width = `${width}px`
+  root.style.height = `${height}px`
 }
 
 const ensureRoot = (): void => {
@@ -209,9 +193,12 @@ const addGuide = (
 }
 
 const selectElement = (el: HTMLElement): void => {
-  const rect = el.getBoundingClientRect()
-  state.centerX = rect.left + window.scrollX + rect.width / 2
-  state.centerY = rect.top + window.scrollY + rect.height / 2
+  const center = elementCenter(el.getBoundingClientRect(), {
+    x: window.scrollX,
+    y: window.scrollY,
+  })
+  state.centerX = center.x
+  state.centerY = center.y
   addGuide('v', state.centerX, true, undefined)
   addGuide('h', state.centerY, true, undefined)
   drawCenterDot()
@@ -293,7 +280,7 @@ const onDragMove = (e: MouseEvent): void => {
   if (drag.guide.pair && drag.pairStartPos !== undefined) {
     const pair = drag.guide.pair
     const center = byAxis(drag.guide.axis, state.centerX, state.centerY)
-    const mirroredPos = 2 * center - newPos
+    const mirroredPos = mirrorPosition(center, newPos)
     pair.pos = mirroredPos
     applyGuidePosition(pair.el, pair.axis, mirroredPos)
   }
@@ -315,13 +302,13 @@ const onDragEnd = (e: MouseEvent): void => {
 
 const onGuideClick = (e: MouseEvent, guide: Guide): void => {
   const newAxis = orthogonal(guide.axis)
-  const clickPos = byAxis(
-    guide.axis,
-    e.clientY + window.scrollY,
-    e.clientX + window.scrollX,
-  )
+  const clickPoint = {
+    x: e.clientX + window.scrollX,
+    y: e.clientY + window.scrollY,
+  }
+  const clickPos = coordOnAxis(newAxis, clickPoint)
   const center = byAxis(newAxis, state.centerX, state.centerY)
-  const mirrorPos = 2 * center - clickPos
+  const mirrorPos = mirrorPosition(center, clickPos)
 
   const a = addGuide(newAxis, clickPos, false, undefined)
   const b = addGuide(newAxis, mirrorPos, false, a)
