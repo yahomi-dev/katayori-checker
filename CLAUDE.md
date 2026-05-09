@@ -26,6 +26,8 @@ DOM 要素を選択し、その中心を基準とする十字＋クリック分�
 | `pnpm test` | vitest（`src/*.test.ts`）|
 | `pnpm test:watch` | vitest watch モード |
 
+`pnpm install` 時に lefthook が pre-commit フックを仕込む。コミット時に biome / typecheck / vitest が並列で走る。GitHub Actions でも push / PR 毎に同じチェック + build が走る (`.github/workflows/ci.yml`)。
+
 ## ロード手順
 
 1. `pnpm build`
