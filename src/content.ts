@@ -6,9 +6,8 @@ import {
   elementCenter,
   mirrorPosition,
   orthogonal,
+  type Point,
 } from './geometry'
-
-type Mode = 'idle' | 'picking' | 'active'
 
 type Guide = {
   el: HTMLElement
@@ -27,27 +26,35 @@ type DragState = {
   moved: boolean
 }
 
-type State = {
-  mode: Mode
-  centerX: number
-  centerY: number
-  guides: Guide[]
-  root?: HTMLDivElement
-  highlight?: HTMLDivElement
-  banner?: HTMLDivElement
-  resizeObserver?: ResizeObserver
-  drag?: DragState
+type OverlayUi = {
+  root: HTMLDivElement
+  banner: HTMLDivElement
+  resizeObserver: ResizeObserver
 }
+
+type AppState =
+  | { tag: 'idle' }
+  | {
+      tag: 'picking'
+      ui: OverlayUi
+      highlight?: HTMLDivElement
+    }
+  | {
+      tag: 'active'
+      ui: OverlayUi
+      center: Point
+      guides: Guide[]
+      drag?: DragState
+    }
 
 type ToggleMessage = { type: 'toggle' }
 
 const DRAG_THRESHOLD = 4
 
-const state: State = {
-  mode: 'idle',
-  centerX: 0,
-  centerY: 0,
-  guides: [],
+const state: { current: AppState } = { current: { tag: 'idle' } }
+
+const assertNever = (value: never): never => {
+  throw new Error(`Unexpected app state: ${JSON.stringify(value)}`)
 }
 
 const isToggleMessage = (message: unknown): message is ToggleMessage => {
@@ -58,65 +65,57 @@ const isToggleMessage = (message: unknown): message is ToggleMessage => {
   return (message as Record<string, unknown>).type === 'toggle'
 }
 
-const isInsideOverlay = (node: Node): boolean => {
-  if (!state.root) {
-    return false
-  }
-
-  return node === state.root || state.root.contains(node)
-}
-
 const sizeRootToDocument = (root: HTMLElement): void => {
   const { width, height } = documentSize(document.documentElement)
   root.style.width = `${width}px`
   root.style.height = `${height}px`
 }
 
-const ensureRoot = (): void => {
-  if (state.root) {
-    return
-  }
-
+const createOverlayUi = (): OverlayUi => {
   const root = document.createElement('div')
   root.className = 'ag-root'
   sizeRootToDocument(root)
   document.documentElement.appendChild(root)
-  state.root = root
 
-  const ro = new ResizeObserver(() => {
+  const banner = document.createElement('div')
+  banner.className = 'ag-banner'
+  document.documentElement.appendChild(banner)
+
+  const resizeObserver = new ResizeObserver(() => {
     sizeRootToDocument(root)
   })
-  ro.observe(document.documentElement)
-  ro.observe(document.body)
-  state.resizeObserver = ro
+  resizeObserver.observe(document.documentElement)
+  resizeObserver.observe(document.body)
+
+  return { root, banner, resizeObserver }
 }
 
-const showBanner = (text: string): void => {
-  if (!state.banner) {
-    const el = document.createElement('div')
-    el.className = 'ag-banner'
-    document.documentElement.appendChild(el)
-    state.banner = el
-  }
+const teardownOverlay = (ui: OverlayUi): void => {
+  ui.resizeObserver.disconnect()
+  ui.banner.remove()
+  ui.root.remove()
+}
 
-  state.banner.textContent = text
+const setBannerText = (ui: OverlayUi, text: string): void => {
+  ui.banner.textContent = text
+}
+
+const isInsideOverlay = (root: HTMLElement, node: Node): boolean => {
+  return node === root || root.contains(node)
 }
 
 const elementAtPointIgnoringOverlay = (
+  root: HTMLElement,
   cx: number,
   cy: number,
 ): HTMLElement | undefined => {
-  if (!state.root) {
-    return undefined
-  }
-
-  const prevPe = state.root.style.pointerEvents
-  state.root.style.pointerEvents = 'none'
+  const prevPe = root.style.pointerEvents
+  root.style.pointerEvents = 'none'
   const stack = document.elementsFromPoint(cx, cy)
-  state.root.style.pointerEvents = prevPe
+  root.style.pointerEvents = prevPe
 
   const found = stack.find((el) => {
-    return !isInsideOverlay(el) && el instanceof HTMLElement
+    return !isInsideOverlay(root, el) && el instanceof HTMLElement
   })
 
   if (found instanceof HTMLElement) {
@@ -126,35 +125,38 @@ const elementAtPointIgnoringOverlay = (
   return undefined
 }
 
-const drawHighlight = (el: HTMLElement): void => {
-  if (!state.root) {
-    return
+const ensureHighlight = (picking: {
+  ui: OverlayUi
+  highlight?: HTMLDivElement
+}): HTMLDivElement => {
+  if (picking.highlight) {
+    return picking.highlight
   }
 
-  const rect = el.getBoundingClientRect()
-  if (!state.highlight) {
-    const h = document.createElement('div')
-    h.className = 'ag-highlight'
-    state.root.appendChild(h)
-    state.highlight = h
-  }
-
-  state.highlight.style.left = `${rect.left + window.scrollX}px`
-  state.highlight.style.top = `${rect.top + window.scrollY}px`
-  state.highlight.style.width = `${rect.width}px`
-  state.highlight.style.height = `${rect.height}px`
+  const h = document.createElement('div')
+  h.className = 'ag-highlight'
+  picking.ui.root.appendChild(h)
+  picking.highlight = h
+  return h
 }
 
-const drawCenterDot = (): void => {
-  if (!state.root) {
-    return
-  }
+const positionHighlight = (
+  highlight: HTMLDivElement,
+  el: HTMLElement,
+): void => {
+  const rect = el.getBoundingClientRect()
+  highlight.style.left = `${rect.left + window.scrollX}px`
+  highlight.style.top = `${rect.top + window.scrollY}px`
+  highlight.style.width = `${rect.width}px`
+  highlight.style.height = `${rect.height}px`
+}
 
+const drawCenterDot = (root: HTMLElement, center: Point): void => {
   const dot = document.createElement('div')
   dot.className = 'ag-center-dot'
-  dot.style.left = `${state.centerX}px`
-  dot.style.top = `${state.centerY}px`
-  state.root.appendChild(dot)
+  dot.style.left = `${center.x}px`
+  dot.style.top = `${center.y}px`
+  root.appendChild(dot)
 }
 
 const applyGuidePosition = (el: HTMLElement, axis: Axis, pos: number): void => {
@@ -167,6 +169,7 @@ const applyGuidePosition = (el: HTMLElement, axis: Axis, pos: number): void => {
 }
 
 const addGuide = (
+  active: { ui: OverlayUi; guides: Guide[] },
   axis: Axis,
   pos: number,
   isCenter: boolean,
@@ -183,71 +186,84 @@ const addGuide = (
   }
 
   applyGuidePosition(el, axis, pos)
-  state.root?.appendChild(el)
+  active.ui.root.appendChild(el)
   const guide: Guide = { el, axis, pos, isCenter, pair }
-  state.guides = [...state.guides, guide]
+  active.guides = [...active.guides, guide]
   el.addEventListener('mousedown', (e) => {
     onGuideMouseDown(e, guide)
   })
   return guide
 }
 
-const selectElement = (el: HTMLElement): void => {
-  const center = elementCenter(el.getBoundingClientRect(), {
-    x: window.scrollX,
-    y: window.scrollY,
-  })
-  state.centerX = center.x
-  state.centerY = center.y
-  addGuide('v', state.centerX, true, undefined)
-  addGuide('h', state.centerY, true, undefined)
-  drawCenterDot()
-}
-
 const onPickMove = (e: MouseEvent): void => {
-  if (state.mode !== 'picking') {
+  const cur = state.current
+  if (cur.tag !== 'picking') {
     return
   }
 
-  const target = elementAtPointIgnoringOverlay(e.clientX, e.clientY)
+  const target = elementAtPointIgnoringOverlay(
+    cur.ui.root,
+    e.clientX,
+    e.clientY,
+  )
   if (!target) {
-    state.highlight?.remove()
-    state.highlight = undefined
+    cur.highlight?.remove()
+    cur.highlight = undefined
     return
   }
 
-  drawHighlight(target)
+  const highlight = ensureHighlight(cur)
+  positionHighlight(highlight, target)
 }
 
 const onPickClick = (e: MouseEvent): void => {
-  if (state.mode !== 'picking') {
+  const cur = state.current
+  if (cur.tag !== 'picking') {
     return
   }
 
   e.preventDefault()
   e.stopPropagation()
-  const target = elementAtPointIgnoringOverlay(e.clientX, e.clientY)
+  const target = elementAtPointIgnoringOverlay(
+    cur.ui.root,
+    e.clientX,
+    e.clientY,
+  )
   if (!target) {
     return
   }
 
   document.removeEventListener('mousemove', onPickMove, true)
   document.removeEventListener('click', onPickClick, true)
-  state.mode = 'active'
-  state.highlight?.remove()
-  state.highlight = undefined
-  selectElement(target)
-  showBanner('補助線をクリック=分岐+対称線、ドラッグ=移動、ESC=終了')
+  cur.highlight?.remove()
+
+  const center = elementCenter(target.getBoundingClientRect(), {
+    x: window.scrollX,
+    y: window.scrollY,
+  })
+  const active: AppState = {
+    tag: 'active',
+    ui: cur.ui,
+    center,
+    guides: [],
+  }
+  state.current = active
+
+  addGuide(active, 'v', center.x, true, undefined)
+  addGuide(active, 'h', center.y, true, undefined)
+  drawCenterDot(cur.ui.root, center)
+  setBannerText(cur.ui, '補助線をクリック=分岐+対称線、ドラッグ=移動、ESC=終了')
 }
 
 const onGuideMouseDown = (e: MouseEvent, guide: Guide): void => {
-  if (state.mode !== 'active') {
+  const cur = state.current
+  if (cur.tag !== 'active') {
     return
   }
 
   e.preventDefault()
   e.stopPropagation()
-  state.drag = {
+  cur.drag = {
     guide,
     startClientX: e.clientX,
     startClientY: e.clientY,
@@ -260,11 +276,12 @@ const onGuideMouseDown = (e: MouseEvent, guide: Guide): void => {
 }
 
 const onDragMove = (e: MouseEvent): void => {
-  const drag = state.drag
-  if (!drag) {
+  const cur = state.current
+  if (cur.tag !== 'active' || !cur.drag) {
     return
   }
 
+  const drag = cur.drag
   const dx = e.clientX - drag.startClientX
   const dy = e.clientY - drag.startClientY
   if (!drag.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) {
@@ -279,7 +296,7 @@ const onDragMove = (e: MouseEvent): void => {
 
   if (drag.guide.pair && drag.pairStartPos !== undefined) {
     const pair = drag.guide.pair
-    const center = byAxis(drag.guide.axis, state.centerX, state.centerY)
+    const center = byAxis(drag.guide.axis, cur.center.x, cur.center.y)
     const mirroredPos = mirrorPosition(center, newPos)
     pair.pos = mirroredPos
     applyGuidePosition(pair.el, pair.axis, mirroredPos)
@@ -287,31 +304,37 @@ const onDragMove = (e: MouseEvent): void => {
 }
 
 const onDragEnd = (e: MouseEvent): void => {
-  const drag = state.drag
-  if (!drag) {
+  const cur = state.current
+  if (cur.tag !== 'active' || !cur.drag) {
     return
   }
 
+  const drag = cur.drag
   document.removeEventListener('mousemove', onDragMove, true)
   document.removeEventListener('mouseup', onDragEnd, true)
-  state.drag = undefined
+  cur.drag = undefined
   if (!drag.moved) {
     onGuideClick(e, drag.guide)
   }
 }
 
 const onGuideClick = (e: MouseEvent, guide: Guide): void => {
+  const cur = state.current
+  if (cur.tag !== 'active') {
+    return
+  }
+
   const newAxis = orthogonal(guide.axis)
-  const clickPoint = {
+  const clickPoint: Point = {
     x: e.clientX + window.scrollX,
     y: e.clientY + window.scrollY,
   }
   const clickPos = coordOnAxis(newAxis, clickPoint)
-  const center = byAxis(newAxis, state.centerX, state.centerY)
+  const center = byAxis(newAxis, cur.center.x, cur.center.y)
   const mirrorPos = mirrorPosition(center, clickPos)
 
-  const a = addGuide(newAxis, clickPos, false, undefined)
-  const b = addGuide(newAxis, mirrorPos, false, a)
+  const a = addGuide(cur, newAxis, clickPos, false, undefined)
+  const b = addGuide(cur, newAxis, mirrorPos, false, a)
   a.pair = b
   a.el.classList.remove('ag-guide-derived')
   b.el.classList.add('ag-guide-mirror')
@@ -325,34 +348,50 @@ const onKeyDown = (e: KeyboardEvent): void => {
 }
 
 const startPicking = (): void => {
-  ensureRoot()
-  state.mode = 'picking'
-  showBanner('要素をクリックして選択 / ESCでキャンセル')
+  if (state.current.tag !== 'idle') {
+    return
+  }
+
+  const ui = createOverlayUi()
+  state.current = { tag: 'picking', ui }
+  setBannerText(ui, '要素をクリックして選択 / ESCでキャンセル')
   document.addEventListener('mousemove', onPickMove, true)
   document.addEventListener('click', onPickClick, true)
   document.addEventListener('keydown', onKeyDown, true)
 }
 
 const stop = (): void => {
-  state.mode = 'idle'
+  const cur = state.current
   document.removeEventListener('mousemove', onPickMove, true)
   document.removeEventListener('click', onPickClick, true)
   document.removeEventListener('keydown', onKeyDown, true)
-  if (state.resizeObserver) {
-    state.resizeObserver.disconnect()
-    state.resizeObserver = undefined
+
+  if (cur.tag === 'idle') {
+    return
   }
 
-  state.banner?.remove()
-  state.banner = undefined
-  state.root?.remove()
-  state.root = undefined
-  state.guides = []
-  state.highlight = undefined
+  if (cur.tag === 'picking') {
+    teardownOverlay(cur.ui)
+    state.current = { tag: 'idle' }
+    return
+  }
+
+  if (cur.tag === 'active') {
+    if (cur.drag) {
+      document.removeEventListener('mousemove', onDragMove, true)
+      document.removeEventListener('mouseup', onDragEnd, true)
+    }
+
+    teardownOverlay(cur.ui)
+    state.current = { tag: 'idle' }
+    return
+  }
+
+  assertNever(cur)
 }
 
 const toggle = (): void => {
-  if (state.mode === 'idle') {
+  if (state.current.tag === 'idle') {
     startPicking()
     return
   }
