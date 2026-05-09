@@ -199,7 +199,7 @@ const addGuide = (
   }
 
   applyGuidePosition(el, axis, pos)
-  state.root!.appendChild(el)
+  state.root?.appendChild(el)
   const guide: Guide = { el, axis, pos, isCenter, pair }
   state.guides = [...state.guides, guide]
   el.addEventListener('mousedown', (e) => {
