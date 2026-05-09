@@ -7,7 +7,9 @@
 | `manifest.config.ts` | MV3 manifest を typed に定義（`@crxjs/vite-plugin` の `defineManifest`）|
 | `vite.config.ts` | Vite 設定。`crx()` プラグインで manifest と各エントリを処理 |
 | `src/background.ts` | service worker。`chrome.action.onClicked` を受けて当該タブに `toggle` メッセージを送信するだけ |
-| `src/content.ts` | 全 UI ロジック。要素選択、補助線生成、ドラッグ、対称線連動 |
+| `src/content.ts` | UI ロジックの adapter 層。State 遷移・DOM 操作・イベント |
+| `src/geometry.ts` | 純粋関数（`byAxis` / `orthogonal` / `coordOnAxis` / `mirrorPosition` / `elementCenter` / `documentSize`）と `Axis` / `Point` / `Rect` などの型 |
+| `src/geometry.test.ts` | `geometry.ts` の vitest テスト |
 | `src/content.css` | 補助線・ハイライト・バナーのスタイル |
 
 popup は使わない。状態の永続化もしない。
@@ -27,32 +29,48 @@ background.ts ── chrome.tabs.sendMessage({type:'toggle'}) ──▶ content.
 
 メッセージは `{ type: 'toggle' }` の 1 種類のみ。Chrome 拡張 API 上での到達不可ページ（`chrome://` など）は background 側で `try/catch` して握りつぶす。
 
-## 状態管理 (`content.ts` 内 `state` シングルトン)
+## 状態管理 (`content.ts` 内 `state.current`)
+
+`AppState` は discriminated union。タグごとに必要なフィールドだけを持ち、不正な組み合わせ（`active` なのに `ui` がない、など）は型レベルで作れない。
 
 ```ts
-mode: 'idle' | 'picking' | 'active'
-centerX, centerY: number          // 選択要素中心のドキュメント座標
-guides: Guide[]                   // 表示中の全補助線
-root, highlight, banner: HTMLElement | null
-resizeObserver: ResizeObserver | null
-drag: DragState | null            // 進行中のドラッグ情報
+type AppState =
+  | { tag: 'idle' }
+  | {
+      tag: 'picking'
+      ui: OverlayUi
+      highlight?: HTMLDivElement
+    }
+  | {
+      tag: 'active'
+      ui: OverlayUi
+      center: Point             // ドキュメント座標
+      guides: Guide[]
+      drag?: DragState          // 進行中のドラッグ
+    }
+
+type OverlayUi = {
+  root: HTMLDivElement
+  banner: HTMLDivElement
+  resizeObserver: ResizeObserver
+}
 ```
 
-ロジック追加時は state にフィールドを足す方針。複数のモジュールに状態を散らさない。
+シングルトンは `const state: { current: AppState } = { current: { tag: 'idle' } }` で持ち、遷移は `state.current = ...` で差し替える。各イベントハンドラは先頭で `state.current.tag` を判定し早期リターンしてから narrowing 後のフィールドにアクセスする。`stop()` の網羅性は `assertNever` で担保。
 
 ## Guide の構造
 
 ```ts
-interface Guide {
+type Guide = {
   el: HTMLElement
   axis: 'h' | 'v'   // 'h' = 横線(y固定), 'v' = 縦線(x固定)
   pos: number       // ドキュメント座標 (h なら pageY, v なら pageX)
   isCenter: boolean // 中心十字なら true（pair なし）
-  pair: Guide | null // 対称ペアへの相互参照
+  pair?: Guide      // 対称ペアへの相互参照
 }
 ```
 
-`pair` を相互に張ることで対称ペアを表現する。中心十字 (`isCenter: true`) は `pair = null`（単独でドラッグ可能）。
+`pair` を相互に張ることで対称ペアを表現する。中心十字 (`isCenter: true`) は `pair === undefined`（単独でドラッグ可能）。
 
 ## オーバーレイのサイズと座標系
 
@@ -74,14 +92,13 @@ interface Guide {
 
 ## 線対称の計算
 
-クリックされた線の axis が `v`（縦線）なら、新規追加するのは axis `h`（横線）。逆も同様。
+クリックされた線の axis が `v`（縦線）なら、新規追加するのは axis `h`（横線）。逆も同様。これらの判定と計算はすべて `geometry.ts` に純粋関数として切り出してある:
 
-- クリック位置 (`clickPos`): `e.clientY + window.scrollY` または `e.clientX + window.scrollX`
-- 1 本目の位置: `clickPos`
-- 対称線の位置: `2 * center - clickPos`（中心点を対称中心とする点対称）
-  - `center` は新しい線の axis に対応する中心座標 (`v` なら `centerX`, `h` なら `centerY`)
+- 直交軸: `orthogonal(axis)`
+- ある点の axis 方向の座標: `coordOnAxis(newAxis, clickPoint)`
+- 中心からの点対称: `mirrorPosition(center, pos)` ＝ `2 * center - pos`
 
-ドラッグ時もペアの位置は同じ式で再計算する。
+ドラッグ時もペアの位置は同じ `mirrorPosition` で再計算する。
 
 ## クリック判定の境界
 

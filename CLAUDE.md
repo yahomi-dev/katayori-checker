@@ -21,6 +21,10 @@ DOM 要素を選択し、その中心を基準とする十字＋クリック分�
 | `pnpm build` | `tsc --noEmit && vite build`。`dist/` に成果物 |
 | `pnpm dev` | Vite + `@crxjs/vite-plugin` の HMR (port 5174) |
 | `pnpm typecheck` | 型検査のみ |
+| `pnpm lint` | Biome（formatter + linter）|
+| `pnpm format` | Biome による自動修正（formatter + safe lint fixes）|
+| `pnpm test` | vitest（`src/*.test.ts`）|
+| `pnpm test:watch` | vitest watch モード |
 
 ## ロード手順
 
@@ -33,15 +37,18 @@ DOM 要素を選択し、その中心を基準とする十字＋クリック分�
 
 ```
 src/
-├── background.ts   # アイコンクリックで content に toggle メッセージを送るだけ
-├── content.ts      # 全 UI ロジック（要素選択・補助線・ドラッグ）
-└── content.css     # 補助線・ハイライト・バナーのスタイル
-manifest.config.ts  # MV3 manifest を typed に定義
+├── background.ts        # アイコンクリックで content に toggle メッセージを送るだけ
+├── content.ts           # UI 層（state 遷移・DOM・イベント）
+├── content.css          # 補助線・ハイライト・バナーのスタイル
+├── geometry.ts          # 軸・座標・対称計算の純粋関数
+└── geometry.test.ts     # geometry.ts の vitest テスト
+manifest.config.ts       # MV3 manifest を typed に定義
 vite.config.ts
+biome.json               # フォーマッタ・リンタ設定
 docs/
-├── spec.md         # 機能仕様
-└── design.md       # アーキテクチャ
-dist/               # ビルド成果物（Chrome に読み込ませる）
+├── spec.md              # 機能仕様
+└── design.md            # アーキテクチャ
+dist/                    # ビルド成果物（Chrome に読み込ませる）
 ```
 
 ## 技術スタック
@@ -54,11 +61,12 @@ dist/               # ビルド成果物（Chrome に読み込ませる）
 
 ## コーディングの方針
 
-- `content.ts` の状態は `state` オブジェクト 1 つに集約。新機能を足すときは state にフィールドを増やす。複数モジュールに状態を散らさない
+- `content.ts` の状態は `state.current: AppState`（discriminated union）に集約。新しいモードは tag バリアントを増やす。フィールドを散らさない
+- 純粋関数は `geometry.ts` に置く。content.ts は adapter 層に徹する
 - 座標は **ドキュメント座標** で統一 (`pageX`/`pageY` ＝ `clientX + scrollX` / `clientY + scrollY`)。viewport 座標 (`clientX/clientY`) で持ち回ると、スクロールが絡んだ瞬間にバグる
 - 要素のヒットテストは必ず `elementAtPointIgnoringOverlay` を経由する（オーバーレイ自身を pointer-events 切り替えで弾くテクニック。理由は `docs/design.md` 参照）
-- 既存のコードスタイルに合わせる。Prettier/ESLint 設定はまだ入れていないので、フォーマットは手作業で揃える
-- TypeScript は strict モード前提。`any` 禁止、未使用変数禁止
+- フォーマッタは Biome（2-space, single quote, no semicolon）。コミット前に `pnpm format` を流す
+- TypeScript は strict モード前提。`any` 禁止、未使用変数禁止。`~/.claude/rules/typescript.md` の FP × DOP TypeScript ルールに従う
 
 ## やらないこと / 既知の制約
 
@@ -78,9 +86,9 @@ dist/               # ビルド成果物（Chrome に読み込ませる）
 
 ## テスト
 
-- 現状ユニットテストなし
-- 動作確認は Chrome での手動操作
-- テストを追加する場合: DOM 操作のロジック層（線対称計算、座標変換など）を純粋関数に切り出してから vitest で。`chrome.*` API は `vi.stubGlobal` でモック
+- `src/geometry.ts` の純粋関数を vitest で網羅（`src/geometry.test.ts`）
+- DOM 層・state 層は手動確認（Chrome に dist を読み込ませる）
+- 新しいロジックを足すときも同じ方針: 計算は `geometry.ts` に切り出してテストし、DOM だけ `content.ts` に残す。`chrome.*` API は `vi.stubGlobal` でモック
 
 ## Tips
 
